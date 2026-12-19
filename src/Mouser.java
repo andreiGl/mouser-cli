@@ -1,6 +1,9 @@
 import java.awt.*;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.Callable;
@@ -15,10 +18,27 @@ public class Mouser {
     private static final long PING_WAIT_LIMIT_MILLIS = 5_000;
     private static final int CORNER_EXCLUSION_PIXELS = 10;
 
+    private static void log(String message) {
+        log(Clock.systemDefaultZone(), message);
+    }
+
+    static void log(Clock clock, String message) {
+        String timestamp = ZonedDateTime.now(clock).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        System.out.println("[" + timestamp + "] " + message);
+    }
+
+
+    static String reportVPNStatus(String previous, String next, Clock clock) {
+        if (!next.equals(previous)) {
+            log(clock, next);
+        }
+        return next;
+    }
+
     static LocalTime getStopTime(String stop) {
-        System.out.println("Setting stopTime to " + stop);
+        log("Setting stopTime to " + stop);
         LocalTime stopTime = LocalTime.parse(stop);
-        System.out.println("StopTime: " + stopTime.toString());
+        log("StopTime: " + stopTime.toString());
         return stopTime;
     }
 
@@ -63,13 +83,14 @@ public class Mouser {
                 }
                 caffeinateProcess = process;
                 caffeinateShutdownHook = shutdownHook;
-                System.out.println("Started caffeinate process to prevent sleep.");
+                log("Started caffeinate process to prevent sleep.");
             }
             if (vpnHost != null && !isMac) {
-                System.out.println("VPN ping is supported only on macOS.");
+                log("VPN ping is supported only on macOS.");
             }
             Robot r = nativeActivity ? null : new Robot();
             int direction = 1;
+            String lastVpnStatus = null;
             long nextPingNanos = System.nanoTime();
             long nextNativeActivityNanos = System.nanoTime();
             boolean nativePauseLogged = false;
@@ -78,15 +99,15 @@ public class Mouser {
                 LocalDateTime now = LocalDateTime.now();
                 boolean slackPaused = isSlackPaused(slackPause, slackOffWeekends, now);
                 if (slackPaused && !slackPauseLogged) {
-                    System.out.println("Slack activity paused for " + slackPauseReason(slackPause, slackOffWeekends, now) + ".");
+                    log("Slack activity paused for " + slackPauseReason(slackPause, slackOffWeekends, now) + ".");
                     slackPauseLogged = true;
                 } else if (!slackPaused && slackPauseLogged) {
-                    System.out.println("Slack activity resumed after the scheduled pause.");
+                    log("Slack activity resumed after the scheduled pause.");
                     slackPauseLogged = false;
                 }
                 if (isMac && vpnHost != null && System.nanoTime() >= nextPingNanos) {
                     long pingWait = delayBeforeStop(stopTime, LocalTime.now(), PING_WAIT_LIMIT_MILLIS);
-                    pingVpnHost(vpnHost, pingWait);
+                    lastVpnStatus = pingVpnHost(vpnHost, pingWait, lastVpnStatus);
                     nextPingNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
                 }
                 if (shouldStop(stopTime)) {
@@ -100,7 +121,7 @@ public class Mouser {
                         try {
                             if (NativeActivity.isLocked()) {
                                 if (!nativePauseLogged) {
-                                    System.out.println("Native activity paused while the screen is locked.");
+                                    log("Native activity paused while the screen is locked.");
                                 }
                                 nativePauseLogged = true;
                                 nextNativeActivityNanos = System.nanoTime()
@@ -109,11 +130,11 @@ public class Mouser {
                                 nativePauseLogged = false;
                                 if (idleSeconds == null || NativeActivity.idleSeconds() >= idleSeconds) {
                                     NativeActivity.zen();
-                                    System.out.println("Sent native zero-delta activity.");
+                                    log("Sent native zero-delta activity.");
                                 }
                             }
                         } catch (java.io.IOException | NumberFormatException ex) {
-                            System.out.println("Native activity error: " + ex.getMessage());
+                            log("Native activity error: " + ex.getMessage());
                         }
                     }
                     if (!slackPaused) {
@@ -151,7 +172,7 @@ public class Mouser {
                 }
             }
             if (caffeinateProcess != null) {
-                System.out.println("Stopped caffeinate process.");
+                log("Stopped caffeinate process.");
             }
         }
     }
@@ -237,7 +258,7 @@ public class Mouser {
 
     private static boolean shouldStop(LocalTime stopTime, LocalTime now) {
         if (stopTime != null && isStopTimeNow(stopTime, now)) {
-            System.out.println("StopTime reached, current time: " + now);
+            log("StopTime reached, current time: " + now);
             return true;
         }
         return false;
@@ -268,9 +289,9 @@ public class Mouser {
         return Math.max(0, Math.min(preferredDelay, remainingMillis));
     }
 
-    private static void pingVpnHost(String vpnHost, long waitLimitMillis) throws InterruptedException {
+    private static String pingVpnHost(String vpnHost, long waitLimitMillis, String previous) throws InterruptedException {
         if (waitLimitMillis == 0) {
-            return;
+            return previous;
         }
         // A failed ping launch must not stop mouse activity or sleep prevention.
         Process pingProcess;
@@ -280,17 +301,20 @@ public class Mouser {
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start();
         } catch (java.io.IOException | SecurityException ex) {
-            System.out.println("Could not start VPN ping for " + vpnHost + ": " + ex.getMessage());
-            return;
+            return reportVPNStatus(previous, "Could not start VPN ping for " + vpnHost + ": " + ex.getMessage(),
+                    Clock.systemDefaultZone());
         }
         try {
             if (!pingProcess.waitFor(waitLimitMillis, TimeUnit.MILLISECONDS)) {
                 pingProcess.destroyForcibly();
                 pingProcess.waitFor(1, TimeUnit.SECONDS);
-                System.out.println("VPN ping timed out for " + vpnHost);
+                return reportVPNStatus(previous, "VPN ping timed out for " + vpnHost, Clock.systemDefaultZone());
             } else if (pingProcess.exitValue() != 0) {
-                System.out.println("VPN ping failed for " + vpnHost + " with exit code " + pingProcess.exitValue());
+                return reportVPNStatus(previous,
+                        "VPN ping failed for " + vpnHost + " with exit code " + pingProcess.exitValue(),
+                        Clock.systemDefaultZone());
             }
+            return reportVPNStatus(previous, "VPN ping succeeded for " + vpnHost, Clock.systemDefaultZone());
         } finally {
             if (pingProcess.isAlive()) {
                 pingProcess.destroyForcibly();
@@ -373,20 +397,20 @@ public class Mouser {
             SlackPause slackPause = slackOffFrom == null ? null : new SlackPause(slackOffFrom, slackOffUntil);
             Mouser.process(stop, vpnHost, nativeActivity, idleSeconds, slackPause, slackOffWeekends);
         } catch (DateTimeParseException | IllegalArgumentException ex) {
-            System.out.println(ex.getMessage());
+            log(ex.getMessage());
             printUsage();
             System.exit(2);
         } catch (Exception ex) {
-            System.out.println("Error: " + ex.getMessage());
+            log("Error: " + ex.getMessage());
             System.exit(1);
         }
     }
 
     private static void printUsage() {
-        System.out.println("Usage: java -jar Mouser.jar [stopTime] [--vpn-host host] [--native-activity]");
-        System.out.println("Options: --idle-seconds N and --slack-off-weekends");
-        System.out.println("Pause interval: --slack-off-from HH:mm --slack-off-until HH:mm");
-        System.out.println("Time format is HH:mm, for example: 14:28.");
-        System.out.println("The --idle-seconds option requires --native-activity. Provide both Slack pause times.");
+        log("Usage: java -jar Mouser.jar [stopTime] [--vpn-host host] [--native-activity]");
+        log("Options: --idle-seconds N and --slack-off-weekends");
+        log("Pause interval: --slack-off-from HH:mm --slack-off-until HH:mm");
+        log("Time format is HH:mm, for example: 14:28.");
+        log("The --idle-seconds option requires --native-activity. Provide both Slack pause times.");
     }
 }

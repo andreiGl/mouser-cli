@@ -39,8 +39,11 @@ if [ "$("$ROOT_DIR/MouserNativeHelper" check-access)" != "granted" ]; then
 fi
 export MOUSER_NATIVE_HELPER="$ROOT_DIR/MouserNativeHelper"
 
-if ! javac --release 17 -d "$TEMP_DIR/unit" "$ROOT_DIR/src/Mouser.java" "$ROOT_DIR/src/NativeActivity.java" "$ROOT_DIR/src/SlackPause.java" "$ROOT_DIR/test/MouserTest.java"; then
+if ! javac --release 17 -d "$TEMP_DIR/unit" "$ROOT_DIR/src/Mouser.java" "$ROOT_DIR/src/NativeActivity.java" "$ROOT_DIR/src/SlackPause.java" "$ROOT_DIR/test/MouserTest.java" "$ROOT_DIR/test/LogTimestampTest.java"; then
     exit 1
+fi
+if ! java -cp "$TEMP_DIR/unit" LogTimestampTest; then
+    fail "Timestamp and VPN status unit tests"
 fi
 if ! java -cp "$TEMP_DIR/unit" MouserTest; then
     fail "Unit tests"
