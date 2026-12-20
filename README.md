@@ -168,3 +168,9 @@ If Mouser is using the current helper build, preserve that executable during tes
 ```bash
 MOUSER_SKIP_NATIVE_BUILD=1 ./test/run-tests.sh
 ```
+
+## License
+
+Mouser is available under the MIT License.
+
+See [LICENSE](LICENSE) for the copyright and permission terms.
