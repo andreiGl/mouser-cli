@@ -1,176 +1,184 @@
-# Mouser
+# Mouser CLI
 
-Mouser is a small Java utility that helps a desktop session remain active. On macOS, it can prevent sleep, generate native input events, move the mouse pointer, and send pings through a VPN tunnel.
+Mouser CLI is a small Java command-line tool that keeps your desktop session active. On macOS, it also prevents sleep and can ping a VPN host to help prevent idle disconnects.
 
-The repository contains the Java source, a ready-to-run JAR, tests, and a prebuilt native helper. Mouser has no third-party runtime dependencies.
+**[Download Mouser CLI 1.0.0](https://github.com/andreiGl/mouser-cli/releases/tag/v1.0.0)**. It needs Java 17 or later and a graphical desktop session.
 
-## Features
+If you prefer a menu-bar app that does not need Java, use [Mouser for Mac](https://github.com/andreiGl/Mouser).
 
-`caffeinate` prevents sleep but does not generate desktop input or VPN traffic. Mouser keeps these functions independent so a Slack pause does not stop the others.
-
-- **Sleep prevention** - runs `caffeinate -dims` on macOS.
-- **Native activity** - posts a zero-delta HID event every 30 seconds without visible pointer movement.
-- **Mouse activity** - moves the pointer by one pixel every minute, with hot-corner protection.
-- **Independent VPN traffic** - pings a configurable IP address or hostname about once a minute.
-- **Native idle gating** - generates native activity only after a specified idle period.
-- **Safe pausing** - suppresses native activity while the screen is locked.
-- **Slack schedules** - pauses desktop activity overnight and on weekends without stopping VPN traffic or sleep prevention.
-
-## Requirements
-
-- Java 17 or later.
-- A graphical desktop session.
-- On macOS, `MouserNativeHelper` beside `Mouser.jar` for native activity.
-
-The native helper supports Apple Silicon (arm64). Other desktop platforms support Java mouse activity without the helper. Building a new helper requires the Swift compiler from Xcode Command Line Tools.
+- [Quick start](#quick-start)
+- [Features](#features)
+- [Options](#options)
+- [Allow native activity on macOS](#allow-native-activity-on-macos)
+- [Schedule Slack pauses](#schedule-slack-pauses)
+- [Choose a VPN host](#choose-a-vpn-host)
+- [Good to know](#good-to-know)
+- [Build from source](#build-from-source)
+- [Testing](#testing)
 
 ## Quick start
 
-Run Mouser from the directory that contains `Mouser.jar`. This command uses Java mouse activity and prevents sleep on macOS.
+1. Download and extract `Mouser-v1.0.0.zip`.
+2. Keep `Mouser.jar` and `MouserNativeHelper` in the same directory.
+3. Open a terminal in that directory and start Mouser:
 
-```bash
-java -jar Mouser.jar
-```
+   ```bash
+   java -jar Mouser.jar
+   ```
 
-For native activity without visible pointer movement, use the helper. This example also sends one VPN ping about once a minute.
+This command moves the pointer by one pixel every minute. On macOS, it also prevents sleep.
 
-```bash
-java -jar Mouser.jar --native-activity --vpn-host 10.0.0.1
-```
-
-Press `Ctrl+C` to stop Mouser at any time. Pass a local `HH:mm` stop time to end the process automatically.
+Press `Ctrl+C` to stop Mouser. To stop it automatically, add a time:
 
 ```bash
 java -jar Mouser.jar 18:00
 ```
 
-## macOS permissions
-
-Native activity requires permission to post events. Mouser reports an error rather than continuing without the required access. `MouserNativeHelper` has its own code identity.
-
-On macOS 27.3 or later, macOS reserves Accessibility for assistive applications. Native mode uses **System & App Protection Override** instead:
-
-1. Open **System Settings > Privacy & Security > System & App Protection Override**.
-2. Click `+` and select `MouserNativeHelper` beside this JAR.
-3. Select **Override System Protections**, not **Choose Apps**, because Mouser posts input events to the whole system.
-4. Use `+` to add the application that runs your terminal, such as **iTerm** or **Terminal**.
-5. Grant that terminal application the same override.
-6. Run this command in the terminal that will start Mouser:
+On an Apple Silicon Mac, Mouser can signal activity without moving the pointer. [Grant permission](#allow-native-activity-on-macos) first, then use `--native-activity`:
 
 ```bash
-./MouserNativeHelper check-access
+java -jar Mouser.jar --native-activity
 ```
 
-If the command prints `granted`, start Mouser in that terminal. Each terminal application needs its own override.
+## Features
 
-On earlier macOS versions, grant Accessibility permission to the helper when macOS requests it. Default Java mouse mode may request Accessibility permission for the terminal or Java runtime.
+| Feature | What it does | Works on |
+| :--- | :--- | :--- |
+| Sleep prevention | Keeps the computer and its display awake. Always on. | macOS |
+| Mouse activity | Moves the pointer by one pixel every minute. This is the default. | macOS and other desktops |
+| Native activity | Signals user activity every 30 seconds. The pointer does not move. | Apple Silicon Macs |
+| Idle threshold | Signals native activity only after you have been idle for a set time. | Apple Silicon Macs |
+| Slack pauses | Stops activity during a daily interval, on weekends, or both. | macOS and other desktops |
+| VPN ping | Pings a host that you choose, about once a minute. | macOS |
+
+Native activity also stops while the screen is locked. Sleep prevention and VPN pings continue during a lock or a Slack pause.
 
 ## Options
 
 | Option | Purpose |
 | :--- | :--- |
-| `[stopTime HH:mm]` | Stops when the local clock is later than this value. |
-| `--native-activity` | Uses native activity instead of Java mouse movement. |
-| `--idle-seconds N` | Requires native activity. Sets the minimum idle time in seconds; must be positive. |
-| `--vpn-host HOST` | Sends one ping to an IP address or hostname about once a minute on macOS. |
-| `--slack-off-from HH:mm --slack-off-until HH:mm` | Pauses desktop activity during the daily interval. |
-| `--slack-off-weekends` | Pauses desktop activity throughout Saturday and Sunday. |
+| `HH:mm` | Stops Mouser after this local time today. |
+| `--native-activity` | Uses native activity instead of mouse activity. |
+| `--idle-seconds N` | Waits until you have been idle for `N` seconds. Needs `--native-activity`. `N` must be greater than zero. |
+| `--slack-off-from HH:mm` | Starts the daily Slack pause. Needs `--slack-off-until`. |
+| `--slack-off-until HH:mm` | Ends the daily Slack pause. Needs `--slack-off-from`. |
+| `--slack-off-weekends` | Pauses activity all day on Saturday and Sunday. |
+| `--vpn-host HOST` | Pings a host name or IPv4 address about once a minute. |
 
-The stop time is optional and may appear before or after options. A stop time earlier than the current time causes an immediate exit.
+Use 24-hour times with two digits, such as `08:00`. You can put the options and the stop time in any order.
 
-Usage errors exit with status 2. Processing failures exit with status 1.
+The stop time cannot cross midnight. If the time has already passed today, Mouser exits immediately.
 
-## Activity modes
+This example uses most of the options:
 
-Use `--native-activity` on macOS to invoke the helper every 30 seconds. Each activity call declares user activity through IOKit, then posts a zero-delta HID event at the current pointer. It does not type text or move the pointer to new coordinates.
+```bash
+java -jar Mouser.jar --native-activity --idle-seconds 120 --vpn-host 10.0.0.1 --slack-off-from 18:00 --slack-off-until 08:00 --slack-off-weekends
+```
 
-Add `--idle-seconds N` to suppress native activity until input has been idle for at least `N` seconds. The helper reads lock-screen state and input idle time without capturing input content. A locked screen suppresses native activity until it becomes unlocked.
+## Allow native activity on macOS
 
-Without `--native-activity`, Mouser uses `java.awt.Robot`. It reads the current pointer position and moves one pixel to the side every 60 seconds. The direction alternates on each cycle.
+macOS must allow both `MouserNativeHelper` and your terminal application to post input events. If you use more than one terminal application, grant permission to each one.
 
-Mouse mode rejects positions within 10 pixels of a screen corner. It tries the opposite direction when the preferred position is unsafe. It skips the move when both positions are unsafe. Screen bounds are read on each cycle, including displays with negative coordinates.
+**On macOS 27.3 or later:**
 
-## Schedule Slack activity
+1. Open **System Settings > Privacy & Security > System & App Protection Override**.
+2. Click `+` and select `MouserNativeHelper` in the directory that contains `Mouser.jar`.
+3. Select **Override System Protections**, not **Choose Apps**. Mouser posts input events to the whole system.
+4. Click `+` again and add your terminal application, such as **iTerm** or **Terminal**.
+5. Select **Override System Protections** for the terminal application too.
 
-Use `--slack-off-from` and `--slack-off-until` to pause Slack-related desktop activity during one daily interval. Provide both times in local 24-hour `HH:mm` format. The start is inclusive and the end is exclusive.
+**On earlier versions:** Grant Accessibility permission to the helper when macOS asks for it.
+
+Then run this check in the terminal that will start Mouser:
+
+```bash
+./MouserNativeHelper check-access
+```
+
+If it prints `granted`, you can use `--native-activity`. If it prints `denied`, Mouser stops at startup with the error `Accessibility permission denied`. The error uses that wording on every macOS version.
+
+Mouse activity does not use the helper. macOS can still ask you to grant Accessibility permission to your terminal application or Java.
+
+## Schedule Slack pauses
+
+This example pauses activity from 18:00 until 08:00 the next morning:
 
 ```bash
 java -jar Mouser.jar --native-activity --slack-off-from 18:00 --slack-off-until 08:00
 ```
 
-This example pauses Slack activity from 18:00 to 08:00 the next morning. It resumes at 08:00. Identical start and end times are rejected as ambiguous. The optional `stopTime` controls process termination, not this daily interval.
+Activity stops at the start time and resumes at the end time. The two times must be different.
 
-Use `--slack-off-weekends` to pause Slack activity throughout Saturday and Sunday. If you combine both schedules, Slack activity pauses when either condition applies.
+You can use `--slack-off-weekends` alone or with a daily pause. If you use both, activity stops when either one applies.
 
-```bash
-java -jar Mouser.jar --vpn-host 10.0.0.1 --native-activity --slack-off-from 18:00 --slack-off-until 08:00 --slack-off-weekends
-```
+A pause does not stop Mouser. To end the process, use a stop time or press `Ctrl+C`.
 
-During either pause, Mouser suppresses native helper activity and default mouse movement. VPN pings and `caffeinate` continue. Mouser logs when Slack activity pauses and when it resumes.
+## Choose a VPN host
 
-## Choose a VPN target
+Choose a host that you reach through the VPN and that answers pings. If you do not know one, ask your network administrator.
 
-Select a host whose packets use the VPN tunnel. The host must permit ICMP traffic. Contact your network administrator if you need a suitable address.
+Enter only the host name or IPv4 address. For example, use `internal.example.com`, not `https://internal.example.com/path`.
 
-Use an IP address or hostname without a URL scheme, port, or path. For example, use `internal.example.com`, not `https://internal.example.com/path`. The `ping` command resolves a DNS hostname again on each invocation.
-
-A host that responds to ping does not necessarily use the VPN. Public addresses often bypass the tunnel on a split-tunnel connection. Examine the route on macOS before starting Mouser:
+A host can answer pings without using the VPN. To see which route your Mac uses, run:
 
 ```bash
 route -n get internal.example.com
 ```
 
-Look for a `utun` interface in the result. A physical interface such as `en0` or `en8` normally means that the target bypasses the VPN. Interface names vary between Macs.
+Look at the `interface` line. A name that starts with `utun` normally means that the traffic uses the VPN. A name such as `en0` normally means that it does not.
 
-Mouse activity and VPN activity are independent. Moving the pointer does not generate VPN traffic, and pinging a host does not update desktop inactivity timers.
+## Good to know
 
-## Operation and safety
-
-On macOS, Mouser starts `caffeinate -dims`. These assertions prevent display sleep, idle system sleep, disk sleep, and system sleep. The system-sleep assertion applies only while the Mac uses AC power.
-
-Mouser limits waits for helper commands, VPN pings, and process cleanup. Failed or timed-out ping commands are logged without stopping other activity. The activity loop checks the stop time and shortens waits when needed.
-
-A shutdown hook stops `caffeinate` during JVM termination. Mouser also stops it during normal cleanup and waits for the child process to exit.
-
-## Limitations
-
-Application availability rules can change independently of Mouser. Synthetic activity can reset macOS input timers without controlling Slack's service-side availability.
-
-The VPN option addresses traffic-based idle timeouts only. Fixed session limits, network failures, dead-peer detection failures, and administrator disconnects require different solutions.
-
-Use VPN pings only when your network policy permits them. Mouser does not change VPN settings or bypass authentication.
+- **Slack:** Mouser signals activity to the operating system. It cannot confirm that Slack shows you as active.
+- **VPN:** Pings help only with idle timeouts. They do not prevent fixed session limits, network failures, or disconnects by an administrator.
+- **Network policy:** Use VPN pings only when your network policy permits them. Mouser does not change VPN settings or bypass authentication.
+- **Power:** Part of the sleep prevention (`caffeinate -s`) works only while the Mac uses AC power.
+- **Ping messages:** Mouser logs a ping result only when it differs from the previous one. A failed ping does not stop other features.
 
 ## Build from source
 
-Run these commands from the repository root. They compile the Java sources for Java 17, build the JAR, and compile the native helper for Apple Silicon on macOS 12 or later.
+You need a JDK, version 17 or later. To build the native helper, you also need the Swift compiler from Xcode Command Line Tools.
+
+Build the JAR from the repository root:
 
 ```bash
-swiftc -target arm64-apple-macos12.0 native/MouserNativeHelper.swift -o MouserNativeHelper
-codesign --sign - --identifier ca.glotov.mouser.nativehelper MouserNativeHelper
 javac --release 17 -d out src/Mouser.java src/NativeActivity.java src/SlackPause.java
 jar cfm Mouser.jar out/MANIFEST.MF -C out Mouser.class -C out NativeActivity.class -C out SlackPause.class
 ```
 
-The signing command gives the helper its own macOS code identity. Keep the executable beside `Mouser.jar` for direct execution.
+Build and sign the native helper for Apple Silicon and macOS 12 or later:
 
-## Tests
+```bash
+swiftc -target arm64-apple-macos12.0 native/MouserNativeHelper.swift -o MouserNativeHelper
+codesign --sign - --identifier ca.glotov.mouser.nativehelper MouserNativeHelper
+```
 
-Run `./test/run-tests.sh` from the repository root on a macOS desktop. The script builds the Java sources and native helper, then runs unit assertions, CLI checks, and process lifecycle checks.
+The signature is ad hoc, so macOS can require you to grant permission again after a rebuild. Keep the helper in the same directory as `Mouser.jar`.
+
+### How it works
+
+- **Sleep prevention** runs `caffeinate -dims`. Mouser stops it on exit, including after `Ctrl+C`.
+- **Mouse activity** uses `java.awt.Robot` and alternates between left and right. It stays more than 10 pixels away from screen corners, so it does not trigger hot corners.
+- **Native activity** declares user activity to macOS and posts a mouse-moved event with zero movement at the current pointer position. It does not type or record input.
+- **VPN ping** runs `ping -c 1 -t 3 <host>`. Mouser stops a ping that takes longer than five seconds.
+- **Exit status** is 2 for incorrect options and 1 for other errors.
+
+## Testing
+
+The tests need an Apple Silicon Mac, and the helper must have [permission](#allow-native-activity-on-macos). Run them from the repository root:
 
 ```bash
 ./test/run-tests.sh
 ```
 
-Unit tests use the compiled helper for read-only checks. Activity lifecycle tests use a controlled helper double, so they do not emit native input events. Schedule tests cover midnight and weekend boundaries. Process tests verify `caffeinate` cleanup, VPN pings during a Slack pause, and native activity suppression during that pause.
-
-If Mouser is using the current helper build, preserve that executable during tests. The environment variable prevents the test build from replacing it:
+The script rebuilds `MouserNativeHelper`. To keep the current helper and its permission, skip that step:
 
 ```bash
 MOUSER_SKIP_NATIVE_BUILD=1 ./test/run-tests.sh
 ```
 
+The tests cover options, schedules, log messages, and process cleanup. They use a stand-in for the helper when they test activity, so they do not post input events.
+
 ## License
 
-Mouser is available under the MIT License.
-
-See [LICENSE](LICENSE) for the copyright and permission terms.
+Mouser CLI is available under the [MIT License](LICENSE).
